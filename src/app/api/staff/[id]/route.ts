@@ -9,6 +9,10 @@ const updateStaffSchema = z.object({
   designation: z.string().optional().nullable(),
   department: z.string().optional().nullable(),
   isActive: z.boolean().optional(),
+  isSenior: z.boolean().optional(),
+  rosterSkip: z.boolean().optional(),
+  fixedDutyCodeIds: z.string().optional().nullable(),
+  fixedWeekdayDutyCodeIds: z.string().optional().nullable(),
 });
 
 // PATCH /api/staff/[id] -- edit fields, or flip isActive to "mark left" /

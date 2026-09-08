@@ -55,6 +55,15 @@ export default async function DashboardLayout({
                   Holidays
                 </Link>
                 <Link
+                  href="/smart-roster"
+                  className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Smart Roster
+                  <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                    Beta
+                  </span>
+                </Link>
+                <Link
                   href="/users"
                   className="block rounded-md px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-100"
                 >
