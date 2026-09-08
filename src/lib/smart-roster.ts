@@ -2,7 +2,7 @@
 // This is NOT a full constraint solver: it fills shifts day by day,
 // preferring the fairest available candidate, and relaxes weekly-run
 // limits (lowest priority first) only when a shift would otherwise go
-// uncovered below its hard minimum. Good enough for most wards; always
+// uncovered below its hard minimum. Good enough for most wards, always
 // meant to be reviewed before Apply, per the feature's own beta framing.
 
 export type SmartRosterStaffInput = {
@@ -56,6 +56,7 @@ export function generateSmartRosterWeek(params: {
     shiftRules,
     offDutyCodeId,
     offWeeklyFewest,
+    offWeeklyMost,
     alreadyOnLeave,
     totalDutiesMost,
   } = params;
@@ -282,6 +283,76 @@ export function generateSmartRosterWeek(params: {
       if (offCount < offWeeklyFewest) {
         warnings.push(
           `${s.name}: couldn't reach ${offWeeklyFewest} off day(s) this week without breaking a shift's minimum.`
+        );
+      }
+    }
+  }
+
+  // 5. Off-days-per-week CAP: anyone over their weekly off-day maximum
+  // gets one of their spare Off days converted into a real duty instead,
+  // preferring whichever working shift has room under its maximum. Skips
+  // fixed-shift staff (they never rotate) and days they're weekday-fixed
+  // to a specific duty (already forced, never Off in the first place).
+  if (offDutyCodeId && offWeeklyMost !== null) {
+    for (const s of sortedStaff) {
+      if (s.fixedDutyCodeIds.length > 0) continue;
+      let offCount = countFor(s.id, offDutyCodeId);
+      if (offCount <= offWeeklyMost) continue;
+
+      for (const date of weekDates) {
+        if (offCount <= offWeeklyMost) break;
+        const weekday = new Date(date + "T00:00:00.000Z").getUTCDay();
+        if (s.fixedWeekdayDutyCodeIds[weekday]) continue;
+
+        const existing = assignments.find(
+          (a) => a.staffId === s.id && a.date === date
+        );
+        if (!existing || existing.dutyCodeId !== offDutyCodeId) continue;
+
+        // Find a working shift with room today, preferring the one this
+        // person has done least this week (keeps things fair).
+        const candidateRules = [...workingRules].sort(
+          (a, b) => countFor(s.id, a.dutyCodeId) - countFor(s.id, b.dutyCodeId)
+        );
+
+        let converted = false;
+        for (const rule of candidateRules) {
+          if (
+            rule.weeklyMost !== null &&
+            countFor(s.id, rule.dutyCodeId) >= rule.weeklyMost
+          ) {
+            continue;
+          }
+          if (
+            rule.maxInRow !== null &&
+            streakDuty.get(s.id) === rule.dutyCodeId &&
+            streakLen.get(s.id)! >= rule.maxInRow
+          ) {
+            continue;
+          }
+          const currentCount = assignments.filter(
+            (a) => a.date === date && a.dutyCodeId === rule.dutyCodeId
+          ).length;
+          if (currentCount >= rule.maxStaff) continue;
+
+          const m = weeklyCountByDuty.get(s.id)!;
+          m.set(offDutyCodeId, (m.get(offDutyCodeId) ?? 1) - 1);
+          m.set(rule.dutyCodeId, (m.get(rule.dutyCodeId) ?? 0) + 1);
+          weeklyTotalDuties.set(s.id, weeklyTotalDuties.get(s.id)! + 1);
+          existing.dutyCodeId = rule.dutyCodeId;
+          offCount--;
+          converted = true;
+          break;
+        }
+
+        if (!converted) {
+          // leave this Off day as-is; will be reported below if still over
+        }
+      }
+
+      if (offCount > offWeeklyMost) {
+        warnings.push(
+          `${s.name}: has ${offCount} off day(s) this week, above the maximum of ${offWeeklyMost} -- no shift had room to absorb the extra day(s).`
         );
       }
     }
