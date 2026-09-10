@@ -19,6 +19,7 @@ export default async function SmartRosterPage() {
       select: {
         id: true,
         name: true,
+        department: true,
         isSenior: true,
         rosterSkip: true,
         fixedDutyCodeIds: true,
@@ -63,6 +64,7 @@ export default async function SmartRosterPage() {
           return {
             id: s.id,
             name: s.name,
+            department: s.department,
             isSenior: s.isSenior,
             skip: s.rosterSkip,
             fixedDutyCodeIds: s.fixedDutyCodeIds

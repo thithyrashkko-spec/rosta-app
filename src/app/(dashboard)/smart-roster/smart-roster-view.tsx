@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format, startOfWeek } from "date-fns";
 
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -9,6 +9,7 @@ type DutyCode = { id: string; name: string; color: string };
 type StaffRow = {
   id: string;
   name: string;
+  department: string | null;
   isSenior: boolean;
   skip: boolean;
   fixedDutyCodeIds: string[];
@@ -44,6 +45,23 @@ export function SmartRosterView({
   const [staff, setStaff] = useState<StaffRow[]>(initialStaff);
   const [loaded, setLoaded] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  const departments = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of staff) set.add(s.department?.trim() || "General");
+    return Array.from(set);
+  }, [staff]);
+  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(
+    null
+  );
+  const activeDepartment = selectedDepartment ?? departments[0] ?? "General";
+  const filteredStaff = useMemo(
+    () =>
+      staff.filter(
+        (s) => (s.department?.trim() || "General") === activeDepartment
+      ),
+    [staff, activeDepartment]
+  );
 
   useEffect(() => {
     fetch("/api/smart-roster/settings")
@@ -118,6 +136,24 @@ export function SmartRosterView({
 
   return (
     <div className="space-y-6">
+      {departments.length > 1 && (
+        <div className="flex rounded-md border border-border bg-white p-0.5 text-sm w-fit">
+          {departments.map((d) => (
+            <button
+              key={d}
+              onClick={() => setSelectedDepartment(d)}
+              className={`rounded px-3 py-1.5 ${
+                activeDepartment === d
+                  ? "bg-gray-900 text-white"
+                  : "text-gray-600"
+              }`}
+            >
+              {d}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="rounded-xl border border-border bg-white p-6">
         <h2 className="mb-1 text-sm font-semibold">
           How many staff on each shift
@@ -126,7 +162,8 @@ export function SmartRosterView({
           Set the minimum to 0 for a shift you don't run. Kept hard — a
           shift is never left below its minimum. The senior column is how
           many of those people must be a {seniorLabel.toLowerCase()} — leave
-          it at 0 if it doesn't matter who's on.
+          it at 0 if it doesn't matter who's on. These rules apply whenever
+          you generate, for any department.
         </p>
 
         <div className="overflow-x-auto">
@@ -206,7 +243,9 @@ export function SmartRosterView({
           Priority decides which limit gives way first when a shift would
           otherwise go uncovered: P4 is sacrificed before P3, P1 protected
           longest. Covering the shift always comes first, and anything given
-          up is listed after generating.
+          up is listed after generating. "Per person / week — fewest" is
+          what makes sure everyone gets roughly equal Morning/Afternoon/Night
+          — set it to 1 or more on each shift you want spread out evenly.
         </p>
 
         <div className="mt-4 flex flex-wrap items-end gap-4 border-t border-border pt-4">
@@ -297,7 +336,9 @@ export function SmartRosterView({
       </div>
 
       <div className="rounded-xl border border-border bg-white p-6">
-        <h2 className="mb-1 text-sm font-semibold">Staff exceptions</h2>
+        <h2 className="mb-1 text-sm font-semibold">
+          Staff exceptions {departments.length > 1 && `— ${activeDepartment}`}
+        </h2>
         <p className="mb-4 text-xs text-gray-400">
           Tick shifts for anyone who only ever does those — they're left out
           of the fair-share rotation, since they can't rotate. Tick{" "}
@@ -320,7 +361,7 @@ export function SmartRosterView({
               </tr>
             </thead>
             <tbody>
-              {staff.map((s) => (
+              {filteredStaff.map((s) => (
                 <tr key={s.id} className="border-t border-border">
                   <td className="py-2 pr-2 font-medium">{s.name}</td>
                   <td className="px-2 py-1 text-center">
@@ -357,7 +398,7 @@ export function SmartRosterView({
                   ))}
                 </tr>
               ))}
-              {staff.length === 0 && (
+              {filteredStaff.length === 0 && (
                 <tr>
                   <td
                     colSpan={3 + dutyCodes.length}
@@ -374,7 +415,7 @@ export function SmartRosterView({
 
       <div className="rounded-xl border border-border bg-white p-6">
         <h2 className="mb-1 text-sm font-semibold">
-          Fixed day assignments
+          Fixed day assignments {departments.length > 1 && `— ${activeDepartment}`}
         </h2>
         <p className="mb-4 text-xs text-gray-400">
           Pin someone to an exact duty on a specific day of the week, every
@@ -395,7 +436,7 @@ export function SmartRosterView({
               </tr>
             </thead>
             <tbody>
-              {staff.map((s) => (
+              {filteredStaff.map((s) => (
                 <tr key={s.id} className="border-t border-border">
                   <td className="py-2 pr-2 font-medium">{s.name}</td>
                   {WEEKDAY_NAMES.map((_, weekday) => (
@@ -426,7 +467,7 @@ export function SmartRosterView({
                   ))}
                 </tr>
               ))}
-              {staff.length === 0 && (
+              {filteredStaff.length === 0 && (
                 <tr>
                   <td colSpan={8} className="py-6 text-center text-gray-400">
                     No staff yet.
@@ -438,7 +479,7 @@ export function SmartRosterView({
         </div>
       </div>
 
-      <WeekGenerator dutyCodes={dutyCodes} />
+      <WeekGenerator dutyCodes={dutyCodes} department={activeDepartment} />
     </div>
   );
 }
@@ -477,7 +518,13 @@ type Assignment = {
   dutyCodeColor: string;
 };
 
-function WeekGenerator({ dutyCodes }: { dutyCodes: DutyCode[] }) {
+function WeekGenerator({
+  dutyCodes,
+  department,
+}: {
+  dutyCodes: DutyCode[];
+  department: string;
+}) {
   const [weekStart, setWeekStart] = useState(() =>
     format(startOfWeek(new Date(), { weekStartsOn: 0 }), "yyyy-MM-dd")
   );
@@ -499,7 +546,7 @@ function WeekGenerator({ dutyCodes }: { dutyCodes: DutyCode[] }) {
     const res = await fetch("/api/smart-roster/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ weekStart }),
+      body: JSON.stringify({ weekStart, department }),
     });
     setGenerating(false);
     if (!res.ok) {
@@ -549,7 +596,9 @@ function WeekGenerator({ dutyCodes }: { dutyCodes: DutyCode[] }) {
 
   return (
     <div className="rounded-xl border border-border bg-white p-6">
-      <h2 className="mb-3 text-sm font-semibold">Generate a week</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        Generate a week — {department}
+      </h2>
 
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
