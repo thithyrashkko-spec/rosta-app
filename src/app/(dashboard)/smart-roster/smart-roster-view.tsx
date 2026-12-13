@@ -10,6 +10,7 @@ type StaffRow = {
   id: string;
   name: string;
   department: string | null;
+  designation: string | null;
   isSenior: boolean;
   skip: boolean;
   fixedDutyCodeIds: string[];
@@ -41,6 +42,7 @@ export function SmartRosterView({
   const [totalMost, setTotalMost] = useState<number | "">("");
   const [offFewest, setOffFewest] = useState<number | "">("");
   const [offMost, setOffMost] = useState<number | "">("");
+  const [noConsecutiveWorkingDays, setNoConsecutiveWorkingDays] = useState(false);
   const [rules, setRules] = useState<ShiftRule[]>([]);
   const [staff, setStaff] = useState<StaffRow[]>(initialStaff);
   const [loaded, setLoaded] = useState(false);
@@ -73,6 +75,7 @@ export function SmartRosterView({
         setTotalMost(data.totalDutiesMost ?? "");
         setOffFewest(data.offWeeklyFewest ?? "");
         setOffMost(data.offWeeklyMost ?? "");
+        setNoConsecutiveWorkingDays(data.noConsecutiveWorkingDays ?? false);
         setRules(data.shiftRules);
         setLoaded(true);
       });
@@ -96,6 +99,7 @@ export function SmartRosterView({
         totalDutiesMost: totalMost === "" ? null : Number(totalMost),
         offWeeklyFewest: offFewest === "" ? null : Number(offFewest),
         offWeeklyMost: offMost === "" ? null : Number(offMost),
+        noConsecutiveWorkingDays,
         shiftRules: rules,
       }),
     });
@@ -306,6 +310,20 @@ export function SmartRosterView({
             />
           </div>
           <div className="space-y-1">
+            <label className="flex items-center gap-2 text-xs font-medium text-gray-500 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={noConsecutiveWorkingDays}
+                onChange={(e) => setNoConsecutiveWorkingDays(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-border text-gray-900 focus:ring-gray-900"
+              />
+              No consecutive working days (any shift)
+            </label>
+            <p className="text-[10px] text-gray-400 ml-5">
+              Prevents Afternoon → Night or Night → Morning on back-to-back days
+            </p>
+          </div>
+          <div className="space-y-1">
             <label className="text-xs font-medium text-gray-500">
               What this ward calls a senior (singular)
             </label>
@@ -479,7 +497,11 @@ export function SmartRosterView({
         </div>
       </div>
 
-      <WeekGenerator dutyCodes={dutyCodes} department={activeDepartment} />
+      <WeekGenerator
+        dutyCodes={dutyCodes}
+        department={activeDepartment}
+        staffInDepartment={filteredStaff}
+      />
     </div>
   );
 }
@@ -521,10 +543,24 @@ type Assignment = {
 function WeekGenerator({
   dutyCodes,
   department,
+  staffInDepartment,
 }: {
   dutyCodes: DutyCode[];
   department: string;
+  staffInDepartment: StaffRow[];
 }) {
+  const roles = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of staffInDepartment) set.add(s.designation?.trim() || "Staff");
+    return Array.from(set);
+  }, [staffInDepartment]);
+  const [selectedRole, setSelectedRole] = useState<string | null>(null);
+  const activeRole = selectedRole ?? roles[0] ?? "Staff";
+
+  useEffect(() => {
+    setSelectedRole(null);
+  }, [department]);
+
   const [weekStart, setWeekStart] = useState(() =>
     format(startOfWeek(new Date(), { weekStartsOn: 0 }), "yyyy-MM-dd")
   );
@@ -546,7 +582,7 @@ function WeekGenerator({
     const res = await fetch("/api/smart-roster/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ weekStart, department }),
+      body: JSON.stringify({ weekStart, department, designation: activeRole }),
     });
     setGenerating(false);
     if (!res.ok) {
@@ -597,10 +633,26 @@ function WeekGenerator({
   return (
     <div className="rounded-xl border border-border bg-white p-6">
       <h2 className="mb-3 text-sm font-semibold">
-        Generate a week — {department}
+        Generate a week — {department} / {activeRole}
       </h2>
 
       <div className="flex flex-wrap items-end gap-3">
+        {roles.length > 1 && (
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-gray-500">Role</label>
+            <select
+              value={activeRole}
+              onChange={(e) => setSelectedRole(e.target.value)}
+              className="rounded-md border border-border px-3 py-2 text-sm"
+            >
+              {roles.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="space-y-1">
           <label className="text-xs font-medium text-gray-500">
             Week beginning (Sunday)

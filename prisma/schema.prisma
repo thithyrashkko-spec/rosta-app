@@ -51,6 +51,7 @@ model Staff {
   name        String
   contactInfo String?
   designation String?
+  rcNo        String?
   department  String?
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)

@@ -1,17 +1,10 @@
-// Smart Roster (beta) -- a greedy, priority-aware heuristic scheduler.
-// This is NOT a full constraint solver: it fills shifts day by day,
-// preferring the fairest available candidate, and relaxes weekly-run
-// limits (lowest priority first) only when a shift would otherwise go
-// uncovered below its hard minimum. Good enough for most wards, always
-// meant to be reviewed before Apply, per the feature's own beta framing.
+// Smart Roster (beta) -- greedy, priority-aware heuristic scheduler.
 
 export type SmartRosterStaffInput = {
   id: string;
   name: string;
   isSenior: boolean;
   fixedDutyCodeIds: string[];
-  // weekday (0=Sun..6=Sat) -> dutyCodeId this person is ALWAYS on that
-  // weekday, overriding everything else including shift maximums.
   fixedWeekdayDutyCodeIds: Record<number, string>;
   sortOrder: number;
 };
@@ -23,9 +16,9 @@ export type SmartRosterShiftRule = {
   maxStaff: number;
   minSenior: number;
   weeklyFewest: number | null;
-  weeklyMost: number | null;
+  weeklyMost: number | null; // HARD cap -- never exceeded, not even by relaxation
   maxInRow: number | null;
-  priority: number; // 1 = protected longest, 4 = relaxed first
+  priority: number;
 };
 
 export type SmartRosterAssignment = {
@@ -40,35 +33,30 @@ export type SmartRosterResult = {
 };
 
 export function generateSmartRosterWeek(params: {
-  weekDates: string[]; // 7 dates, Sun..Sat, yyyy-MM-dd
+  weekDates: string[];
   staff: SmartRosterStaffInput[];
   shiftRules: SmartRosterShiftRule[];
   offDutyCodeId: string | null;
-  offWeeklyFewest: number | null;
-  offWeeklyMost: number | null;
-  alreadyOnLeave: Set<string>; // `${staffId}__${date}`
+  offWeeklyFewest: number | null; // minimum off days -- enforced very aggressively
+  offWeeklyMost: number | null;   // max off days cap
+  alreadyOnLeave: Set<string>;
   totalDutiesFewest: number | null;
   totalDutiesMost: number | null;
+  noConsecutiveWorkingDays?: boolean; // if true, no staff works two days in a row (any shift)
 }): SmartRosterResult {
   const {
-    weekDates,
-    staff,
-    shiftRules,
-    offDutyCodeId,
-    offWeeklyFewest,
-    offWeeklyMost,
-    alreadyOnLeave,
+    weekDates, staff, shiftRules, offDutyCodeId,
+    offWeeklyFewest, offWeeklyMost, alreadyOnLeave,
     totalDutiesMost,
+    noConsecutiveWorkingDays,
   } = params;
 
   const workingRules = shiftRules.filter((r) => r.maxStaff > 0);
-  const rulesByPriority = [...workingRules].sort(
-    (a, b) => a.priority - b.priority
-  );
-
+  const rulesByPriority = [...workingRules].sort((a, b) => a.priority - b.priority);
   const assignments: SmartRosterAssignment[] = [];
   const warnings: string[] = [];
 
+  // Per-staff counters
   const weeklyCountByDuty = new Map<string, Map<string, number>>();
   const weeklyTotalDuties = new Map<string, number>();
   const streakDuty = new Map<string, string | null>();
@@ -83,23 +71,41 @@ export function generateSmartRosterWeek(params: {
   function countFor(staffId: string, dutyCodeId: string) {
     return weeklyCountByDuty.get(staffId)?.get(dutyCodeId) ?? 0;
   }
-  function setCount(staffId: string, dutyCodeId: string, value: number) {
-    weeklyCountByDuty.get(staffId)!.set(dutyCodeId, value);
+  function setCount(staffId: string, dutyCodeId: string, val: number) {
+    weeklyCountByDuty.get(staffId)!.set(dutyCodeId, val);
   }
   function bump(staffId: string, dutyCodeId: string) {
     setCount(staffId, dutyCodeId, countFor(staffId, dutyCodeId) + 1);
   }
-
-  const sortedStaff = [...staff].sort((a, b) => a.sortOrder - b.sortOrder);
-
   function weekdayOf(date: string) {
     return new Date(date + "T00:00:00.000Z").getUTCDay();
   }
 
+  // Check if staff is working on a given date (not Off, not Leave)
+  function isWorkingOnDate(staffId: string, date: string) {
+    const assignment = assignments.find(
+      (a) => a.staffId === staffId && a.date === date
+    );
+    if (!assignment) return false;
+    return workingRules.some((r) => r.dutyCodeId === assignment.dutyCodeId);
+  }
+
+  // Check if assigning staff to date would create consecutive working days
+  function wouldCreateConsecutiveWorkingDays(staffId: string, date: string) {
+    if (!noConsecutiveWorkingDays) return false;
+    const dateObj = new Date(date + "T00:00:00.000Z");
+    const prevDate = new Date(dateObj.getTime() - 86400000).toISOString().slice(0, 10);
+    const nextDate = new Date(dateObj.getTime() + 86400000).toISOString().slice(0, 10);
+    return isWorkingOnDate(staffId, prevDate) || isWorkingOnDate(staffId, nextDate);
+  }
+
+  const sortedStaff = [...staff].sort((a, b) => a.sortOrder - b.sortOrder);
+
+  // ── PHASE 1: assign duties day by day ───────────────────────────────────
+
   for (const date of weekDates) {
     const assignedToday = new Set<string>();
     const weekday = weekdayOf(date);
-
     const available = sortedStaff.filter(
       (s) => !alreadyOnLeave.has(`${s.id}__${date}`)
     );
@@ -108,7 +114,8 @@ export function generateSmartRosterWeek(params: {
       assignments.push({ staffId, date, dutyCodeId });
       assignedToday.add(staffId);
       bump(staffId, dutyCodeId);
-      weeklyTotalDuties.set(staffId, weeklyTotalDuties.get(staffId)! + 1);
+      const isWorking = workingRules.some((r) => r.dutyCodeId === dutyCodeId);
+      if (isWorking) weeklyTotalDuties.set(staffId, weeklyTotalDuties.get(staffId)! + 1);
       if (streakDuty.get(staffId) === dutyCodeId) {
         streakLen.set(staffId, streakLen.get(staffId)! + 1);
       } else {
@@ -117,33 +124,27 @@ export function generateSmartRosterWeek(params: {
       }
     }
 
-    // 0. Weekday-fixed staff: this weekday always means this duty for them,
-    // full stop -- doesn't count against, or get blocked by, shift maximums.
+    // Step 0: weekday-fixed staff (overrides everything)
     for (const s of available) {
-      const fixedForThisWeekday = s.fixedWeekdayDutyCodeIds[weekday];
-      if (fixedForThisWeekday) {
-        recordAssignment(s.id, fixedForThisWeekday);
-      }
+      const fixed = s.fixedWeekdayDutyCodeIds[weekday];
+      if (fixed) recordAssignment(s.id, fixed);
     }
 
-    // 1. Fixed-shift staff go to their own shift first, if it has room.
+    // Step 1: fixed-shift staff go to their own shift
     for (const s of available) {
-      if (assignedToday.has(s.id)) continue;
-      if (s.fixedDutyCodeIds.length === 0) continue;
-      const targetRuleId = s.fixedDutyCodeIds.find((id) =>
+      if (assignedToday.has(s.id) || s.fixedDutyCodeIds.length === 0) continue;
+      const targetId = s.fixedDutyCodeIds.find((id) =>
         workingRules.some((r) => r.dutyCodeId === id)
       );
-      if (!targetRuleId) continue;
-      const rule = workingRules.find((r) => r.dutyCodeId === targetRuleId)!;
+      if (!targetId) continue;
+      const rule = workingRules.find((r) => r.dutyCodeId === targetId)!;
       const takenToday = assignments.filter(
         (a) => a.date === date && a.dutyCodeId === rule.dutyCodeId
       ).length;
-      if (takenToday < rule.maxStaff) {
-        recordAssignment(s.id, rule.dutyCodeId);
-      }
+      if (takenToday < rule.maxStaff) recordAssignment(s.id, rule.dutyCodeId);
     }
 
-    // 2. Fill remaining rotating shifts, highest-protected priority first.
+    // Step 2: fill rotating shifts by priority
     for (const rule of rulesByPriority) {
       const alreadyToday = assignments.filter(
         (a) => a.date === date && a.dutyCodeId === rule.dutyCodeId
@@ -151,33 +152,34 @@ export function generateSmartRosterWeek(params: {
       const need = rule.maxStaff - alreadyToday;
       if (need <= 0) continue;
 
-      const rotatingPool = available.filter(
+      const pool = available.filter(
         (s) => !assignedToday.has(s.id) && s.fixedDutyCodeIds.length === 0
       );
 
-      let seniorStillNeeded =
-        rule.minSenior -
-        assignments.filter(
-          (a) =>
-            a.date === date &&
-            a.dutyCodeId === rule.dutyCodeId &&
-            staff.find((s) => s.id === a.staffId)?.isSenior
+      let seniorStillNeeded = rule.minSenior -
+        assignments.filter((a) =>
+          a.date === date &&
+          a.dutyCodeId === rule.dutyCodeId &&
+          staff.find((s) => s.id === a.staffId)?.isSenior
         ).length;
 
-      function rank(s: SmartRosterStaffInput, allowRunOverride: boolean) {
-        const overWeeklyMost =
-          rule.weeklyMost !== null &&
-          countFor(s.id, rule.dutyCodeId) >= rule.weeklyMost;
+      function rank(s: SmartRosterStaffInput, relaxed: boolean) {
+        // Hard cap that can never be relaxed: weeklyMost on this rule
+        // (this is what makes "max 2 nights" actually stick).
+        if (rule.weeklyMost !== null && countFor(s.id, rule.dutyCodeId) >= rule.weeklyMost) {
+          return null;
+        }
+
         const overTotalMost =
-          totalDutiesMost !== null &&
-          weeklyTotalDuties.get(s.id)! >= totalDutiesMost;
+          totalDutiesMost !== null && weeklyTotalDuties.get(s.id)! >= totalDutiesMost;
         const wouldBreakRun =
           rule.maxInRow !== null &&
           streakDuty.get(s.id) === rule.dutyCodeId &&
           streakLen.get(s.id)! >= rule.maxInRow;
-        if ((overWeeklyMost || overTotalMost || wouldBreakRun) && !allowRunOverride) {
-          return null;
-        }
+        const wouldCreateConsecutive = wouldCreateConsecutiveWorkingDays(s.id, date);
+
+        if ((overTotalMost || wouldBreakRun || wouldCreateConsecutive) && !relaxed) return null;
+
         const isSeniorPick = seniorStillNeeded > 0 && s.isSenior;
         return {
           s,
@@ -188,20 +190,16 @@ export function generateSmartRosterWeek(params: {
         };
       }
 
-      let candidates = rotatingPool
+      let candidates = pool
         .map((s) => rank(s, false))
-        .filter(
-          (r): r is { s: SmartRosterStaffInput; score: number } => r !== null
-        )
+        .filter((r): r is { s: SmartRosterStaffInput; score: number } => r !== null)
         .sort((a, b) => a.score - b.score);
 
       if (candidates.length < need) {
-        const relaxed = rotatingPool
+        const relaxed = pool
           .filter((s) => !candidates.some((c) => c.s.id === s.id))
           .map((s) => rank(s, true))
-          .filter(
-            (r): r is { s: SmartRosterStaffInput; score: number } => r !== null
-          )
+          .filter((r): r is { s: SmartRosterStaffInput; score: number } => r !== null)
           .sort((a, b) => a.score - b.score);
         candidates = [...candidates, ...relaxed];
         if (relaxed.length > 0) {
@@ -217,22 +215,14 @@ export function generateSmartRosterWeek(params: {
         if (s.isSenior) seniorStillNeeded--;
       }
 
-      if (picked.length < need) {
-        warnings.push(
-          `${rule.dutyCodeName} on ${date}: needed ${rule.maxStaff}, only ${
-            alreadyToday + picked.length
-          } available.`
-        );
-      } else if (alreadyToday + picked.length < rule.minStaff) {
+      if (alreadyToday + picked.length < rule.minStaff) {
         warnings.push(
           `${rule.dutyCodeName} on ${date}: below the minimum of ${rule.minStaff}.`
         );
       }
     }
 
-    // 3. Everyone else available today gets marked Off, if there's an Off
-    // code configured; otherwise their cell is simply left as-is. Off days
-    // are tracked (for the fairness passes below) but don't count as duties.
+    // Step 3: everyone else gets Off
     if (offDutyCodeId) {
       for (const s of available) {
         if (assignedToday.has(s.id)) continue;
@@ -248,86 +238,137 @@ export function generateSmartRosterWeek(params: {
     }
   }
 
-  // Helper used by both fairness passes below: can we move `staffId` off
-  // of whatever they currently have on `date` without breaking that
-  // shift's minimum, or (if it's an Off day) without dropping them below
-  // their own off-days-fewest target? Returns the current assignment
-  // record, or null if this date isn't a safe place to take from.
-  function findMovableAssignment(
-    staffId: string,
-    date: string,
-    forRuleId: string
-  ) {
+  // ── PHASE 2: fairness passes ─────────────────────────────────────────────
+
+  // Staff who had zero assignments all week were on leave every day --
+  // skip them from all fairness passes (no days to swap onto).
+  const fullyOnLeave = new Set(
+    sortedStaff
+      .filter((s) => !assignments.some((a) => a.staffId === s.id))
+      .map((s) => s.id)
+  );
+
+  // Helper: can we safely move staffId off whatever they currently have on
+  // `date`? Returns the current assignment record, or null if not safe.
+  // "Safe" means: not a weekday-fixed day, and removing doesn't drop the
+  // donor shift below its absolute minStaff.
+  function findMovableAssignment(staffId: string, date: string, targetDutyCodeId: string) {
     const existing = assignments.find(
       (a) => a.staffId === staffId && a.date === date
     );
-    if (!existing || existing.dutyCodeId === forRuleId) return null;
+    if (!existing || existing.dutyCodeId === targetDutyCodeId) return null;
 
+    // Never move off a weekday-fixed day
+    const weekday = weekdayOf(date);
+    const s = staff.find((x) => x.id === staffId)!;
+    if (s.fixedWeekdayDutyCodeIds[weekday]) return null;
+
+    // If current assignment is Off, check off-days fewest isn't already at minimum
     if (existing.dutyCodeId === offDutyCodeId) {
-      if (
-        offWeeklyFewest !== null &&
-        countFor(staffId, offDutyCodeId!) - 1 < offWeeklyFewest
-      ) {
+      if (offWeeklyFewest !== null &&
+        countFor(staffId, offDutyCodeId!) - 1 < offWeeklyFewest) {
         return null;
       }
       return existing;
     }
 
-    const otherRule = workingRules.find(
-      (r) => r.dutyCodeId === existing.dutyCodeId
-    );
-    if (
-      otherRule?.weeklyFewest !== null &&
-      otherRule?.weeklyFewest !== undefined &&
-      countFor(staffId, otherRule.dutyCodeId) - 1 < otherRule.weeklyFewest
-    ) {
-      return null;
+    // If current assignment is a working shift, check minStaff won't be breached
+    const donorRule = workingRules.find((r) => r.dutyCodeId === existing.dutyCodeId);
+    if (donorRule) {
+      const currentCountThatDay = assignments.filter(
+        (a) => a.date === date && a.dutyCodeId === existing.dutyCodeId
+      ).length;
+      if (currentCountThatDay - 1 < donorRule.minStaff) return null;
     }
-    const currentCountThatDay = assignments.filter(
-      (a) => a.date === date && a.dutyCodeId === existing.dutyCodeId
-    ).length;
-    if (otherRule && currentCountThatDay - 1 < otherRule.minStaff) return null;
 
     return existing;
   }
 
-  function moveAssignment(
-    staffId: string,
-    existing: SmartRosterAssignment,
-    toRuleId: string
-  ) {
-    const fromWasOff = existing.dutyCodeId === offDutyCodeId;
-    const toIsOff = toRuleId === offDutyCodeId;
-
+  function moveAssignment(staffId: string, existing: SmartRosterAssignment, toId: string) {
+    const fromIsWorking = workingRules.some((r) => r.dutyCodeId === existing.dutyCodeId);
+    const toIsWorking = workingRules.some((r) => r.dutyCodeId === toId);
     setCount(staffId, existing.dutyCodeId, countFor(staffId, existing.dutyCodeId) - 1);
-    setCount(staffId, toRuleId, countFor(staffId, toRuleId) + 1);
-
-    if (fromWasOff && !toIsOff) {
-      weeklyTotalDuties.set(staffId, weeklyTotalDuties.get(staffId)! + 1);
-    } else if (!fromWasOff && toIsOff) {
+    setCount(staffId, toId, countFor(staffId, toId) + 1);
+    if (fromIsWorking && !toIsWorking) {
       weeklyTotalDuties.set(staffId, weeklyTotalDuties.get(staffId)! - 1);
+    } else if (!fromIsWorking && toIsWorking) {
+      weeklyTotalDuties.set(staffId, weeklyTotalDuties.get(staffId)! + 1);
     }
-
-    existing.dutyCodeId = toRuleId;
+    existing.dutyCodeId = toId;
   }
 
-  // 4. Per-shift weekly-fewest fairness pass: give everyone at least their
-  // target number of each shift type per week (e.g. "at least 1 Morning,
-  // 1 Afternoon, 1 Night"), pulling from days they have a *different*
-  // shift or an Off day, as long as it doesn't create a new shortfall
-  // elsewhere. Skips fixed-shift staff entirely -- they don't rotate.
-  for (const rule of rulesByPriority) {
-    if (!rule.weeklyFewest) continue;
+  // Pass A: Guarantee off days FIRST (higher priority than shift fairness).
+  // Tries hard -- only backs off if taking someone off that shift would drop
+  // it below its absolute minStaff (not weeklyFewest, which is a soft goal).
+  // Tries the day with the fewest people already off first, so off-days
+  // spread across the week instead of everyone landing on the same day.
+  function offCountOnDate(date: string) {
+    return assignments.filter(
+      (a) => a.date === date && a.dutyCodeId === offDutyCodeId
+    ).length;
+  }
 
+  if (offDutyCodeId && offWeeklyFewest) {
     for (const s of sortedStaff) {
       if (s.fixedDutyCodeIds.length > 0) continue;
+      if (fullyOnLeave.has(s.id)) continue;
+      let offCount = countFor(s.id, offDutyCodeId);
+      if (offCount >= offWeeklyFewest) continue;
+
+      while (offCount < offWeeklyFewest) {
+        const orderedDates = [...weekDates].sort(
+          (a, b) => offCountOnDate(a) - offCountOnDate(b)
+        );
+
+        let moved = false;
+        for (const date of orderedDates) {
+          const weekday = weekdayOf(date);
+          if (s.fixedWeekdayDutyCodeIds[weekday]) continue;
+
+          const existing = assignments.find(
+            (a) => a.staffId === s.id && a.date === date
+          );
+          if (!existing || existing.dutyCodeId === offDutyCodeId) continue;
+
+          const rule = workingRules.find((r) => r.dutyCodeId === existing.dutyCodeId);
+          if (rule) {
+            const currentCount = assignments.filter(
+              (a) => a.date === date && a.dutyCodeId === rule.dutyCodeId
+            ).length;
+            if (currentCount - 1 < rule.minStaff) continue;
+          }
+
+          moveAssignment(s.id, existing, offDutyCodeId);
+          offCount++;
+          moved = true;
+          break;
+        }
+
+        if (!moved) break;
+      }
+
+      if (offCount < offWeeklyFewest) {
+        warnings.push(
+          `${s.name}: couldn't reach ${offWeeklyFewest} off day(s) — not enough staff to cover all shifts and give everyone a day off.`
+        );
+      }
+    }
+  }
+
+  // Pass B: Equalize shift types (at least weeklyFewest of each per person).
+  // Runs after off-days so off-day reservation is already satisfied.
+  for (const rule of rulesByPriority) {
+    if (!rule.weeklyFewest) continue;
+    for (const s of sortedStaff) {
+      if (s.fixedDutyCodeIds.length > 0) continue;
+      if (fullyOnLeave.has(s.id)) continue;
       let have = countFor(s.id, rule.dutyCodeId);
       if (have >= rule.weeklyFewest) continue;
 
       for (const date of weekDates) {
         if (have >= rule.weeklyFewest) break;
-        const weekday = weekdayOf(date);
-        if (s.fixedWeekdayDutyCodeIds[weekday]) continue;
+        // Hard cap: never exceed weeklyMost even in a fairness pass
+        if (rule.weeklyMost !== null && countFor(s.id, rule.dutyCodeId) >= rule.weeklyMost) break;
 
         const movable = findMovableAssignment(s.id, date, rule.dutyCodeId);
         if (!movable) continue;
@@ -337,11 +378,14 @@ export function generateSmartRosterWeek(params: {
         ).length;
         if (currentCountToday >= rule.maxStaff) continue;
 
-        if (
-          rule.maxInRow !== null &&
+        if (rule.maxInRow !== null &&
           streakDuty.get(s.id) === rule.dutyCodeId &&
-          streakLen.get(s.id)! >= rule.maxInRow
-        ) {
+          streakLen.get(s.id)! >= rule.maxInRow) {
+          continue;
+        }
+
+        // No consecutive working days (any shift)
+        if (noConsecutiveWorkingDays && wouldCreateConsecutiveWorkingDays(s.id, date)) {
           continue;
         }
 
@@ -351,65 +395,17 @@ export function generateSmartRosterWeek(params: {
 
       if (have < rule.weeklyFewest) {
         warnings.push(
-          `${s.name}: couldn't reach ${rule.weeklyFewest} ${rule.dutyCodeName} shift(s) this week without breaking another limit.`
+          `${s.name}: couldn't reach ${rule.weeklyFewest} ${rule.dutyCodeName} shift(s) this week.`
         );
       }
     }
   }
 
-  // 5. Off-days-per-week fairness pass: anyone below their weekly off-day
-  // target gets one of their working days swapped to Off, but only where
-  // it wouldn't drop that shift below its hard minimum, and never on a
-  // day they're fixed (flat or weekday) to a specific duty.
-  if (offDutyCodeId && offWeeklyFewest) {
-    for (const s of sortedStaff) {
-      if (s.fixedDutyCodeIds.length > 0) continue;
-      let offCount = countFor(s.id, offDutyCodeId);
-      if (offCount >= offWeeklyFewest) continue;
-
-      for (const date of weekDates) {
-        if (offCount >= offWeeklyFewest) break;
-        const weekday = weekdayOf(date);
-        if (s.fixedWeekdayDutyCodeIds[weekday]) continue;
-
-        const existing = assignments.find(
-          (a) => a.staffId === s.id && a.date === date
-        );
-        if (!existing || existing.dutyCodeId === offDutyCodeId) continue;
-
-        const rule = workingRules.find(
-          (r) => r.dutyCodeId === existing.dutyCodeId
-        );
-        if (!rule) continue;
-        if (rule.weeklyFewest && countFor(s.id, rule.dutyCodeId) - 1 < rule.weeklyFewest) {
-          continue;
-        }
-
-        const currentCount = assignments.filter(
-          (a) => a.date === date && a.dutyCodeId === rule.dutyCodeId
-        ).length;
-        if (currentCount - 1 < rule.minStaff) continue;
-
-        moveAssignment(s.id, existing, offDutyCodeId);
-        offCount++;
-      }
-
-      if (offCount < offWeeklyFewest) {
-        warnings.push(
-          `${s.name}: couldn't reach ${offWeeklyFewest} off day(s) this week without breaking a shift's minimum.`
-        );
-      }
-    }
-  }
-
-  // 6. Off-days-per-week CAP: anyone over their weekly off-day maximum
-  // gets one of their spare Off days converted into a real duty instead,
-  // preferring whichever working shift has room under its maximum. Skips
-  // fixed-shift staff (they never rotate) and days they're weekday-fixed
-  // to a specific duty (already forced, never Off in the first place).
+  // Pass C: Off-days cap (if someone has too many off days, convert one to a shift).
   if (offDutyCodeId && offWeeklyMost !== null) {
     for (const s of sortedStaff) {
       if (s.fixedDutyCodeIds.length > 0) continue;
+      if (fullyOnLeave.has(s.id)) continue;
       let offCount = countFor(s.id, offDutyCodeId);
       if (offCount <= offWeeklyMost) continue;
 
@@ -423,30 +419,23 @@ export function generateSmartRosterWeek(params: {
         );
         if (!existing || existing.dutyCodeId !== offDutyCodeId) continue;
 
+        // No consecutive working days when converting Off to a shift
+        if (noConsecutiveWorkingDays && wouldCreateConsecutiveWorkingDays(s.id, date)) {
+          continue;
+        }
+
         const candidateRules = [...workingRules].sort(
           (a, b) => countFor(s.id, a.dutyCodeId) - countFor(s.id, b.dutyCodeId)
         );
 
-        for (const rule of candidateRules) {
-          if (
-            rule.weeklyMost !== null &&
-            countFor(s.id, rule.dutyCodeId) >= rule.weeklyMost
-          ) {
-            continue;
-          }
-          if (
-            rule.maxInRow !== null &&
-            streakDuty.get(s.id) === rule.dutyCodeId &&
-            streakLen.get(s.id)! >= rule.maxInRow
-          ) {
-            continue;
-          }
+        for (const cRule of candidateRules) {
+          // Never exceed the hard cap even here
+          if (cRule.weeklyMost !== null && countFor(s.id, cRule.dutyCodeId) >= cRule.weeklyMost) continue;
           const currentCount = assignments.filter(
-            (a) => a.date === date && a.dutyCodeId === rule.dutyCodeId
+            (a) => a.date === date && a.dutyCodeId === cRule.dutyCodeId
           ).length;
-          if (currentCount >= rule.maxStaff) continue;
-
-          moveAssignment(s.id, existing, rule.dutyCodeId);
+          if (currentCount >= cRule.maxStaff) continue;
+          moveAssignment(s.id, existing, cRule.dutyCodeId);
           offCount--;
           break;
         }
@@ -454,7 +443,7 @@ export function generateSmartRosterWeek(params: {
 
       if (offCount > offWeeklyMost) {
         warnings.push(
-          `${s.name}: has ${offCount} off day(s) this week, above the maximum of ${offWeeklyMost} -- no shift had room to absorb the extra day(s).`
+          `${s.name}: has ${offCount} off day(s), above the maximum of ${offWeeklyMost} — no shift had room.`
         );
       }
     }

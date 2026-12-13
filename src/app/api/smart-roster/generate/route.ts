@@ -8,6 +8,7 @@ import { generateSmartRosterWeek } from "@/lib/smart-roster";
 const generateSchema = z.object({
   weekStart: z.string(), // YYYY-MM-DD, expected Sunday
   department: z.string().optional(),
+  designation: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -44,6 +45,14 @@ export async function POST(req: Request) {
       : { department: parsed.data.department }
     : {};
 
+  // "Staff" is the shared bucket for anyone with no designation set --
+  // matches the same convention used elsewhere for unset fields.
+  const designationWhere = parsed.data.designation
+    ? parsed.data.designation === "Staff"
+      ? { OR: [{ designation: null }, { designation: "" }] }
+      : { designation: parsed.data.designation }
+    : {};
+
   const [config, allDutyCodes, staffRows, existingEntries] =
     await Promise.all([
       prisma.smartRosterConfig.findUnique({
@@ -57,6 +66,7 @@ export async function POST(req: Request) {
           isActive: true,
           rosterSkip: false,
           ...departmentWhere,
+          ...designationWhere,
         },
         orderBy: { sortOrder: "asc" },
         select: {
@@ -169,6 +179,7 @@ export async function POST(req: Request) {
     alreadyOnLeave,
     totalDutiesFewest: config.totalDutiesFewest,
     totalDutiesMost: config.totalDutiesMost,
+    noConsecutiveWorkingDays: config.noConsecutiveWorkingDays,
   });
 
   const staffById = new Map<string, { id: string; name: string }>(

@@ -4,8 +4,13 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 const importSchema = z.object({
+  department: z.string().optional(),
   staff: z.array(
-    z.object({ name: z.string().min(1), designation: z.string() })
+    z.object({
+      name: z.string().min(1),
+      designation: z.string(),
+      rcNo: z.string().nullable().optional(),
+    })
   ),
   assignments: z.array(
     z.object({
@@ -17,16 +22,8 @@ const importSchema = z.object({
 });
 
 const COLOR_PALETTE = [
-  "#3b82f6",
-  "#f59e0b",
-  "#6366f1",
-  "#10b981",
-  "#ef4444",
-  "#8b5cf6",
-  "#06b6d4",
-  "#84cc16",
-  "#ec4899",
-  "#64748b",
+  "#3b82f6", "#f59e0b", "#6366f1", "#10b981", "#ef4444",
+  "#8b5cf6", "#06b6d4", "#84cc16", "#ec4899", "#64748b",
 ];
 
 export async function POST(req: Request) {
@@ -42,80 +39,73 @@ export async function POST(req: Request) {
   const body = await req.json();
   const parsed = importSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.flatten() },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
+  const department = parsed.data.department?.trim() || null;
   const warnings: string[] = [];
 
-  // --- Staff: match by name (case-insensitive), else create ---
+  // --- Staff: create anyone new, update everyone in the file ---
+  // The file is the source of truth for role, RC No, order and (if given)
+  // department. Anyone in the file is set active again.
   const existingStaff = await prisma.staff.findMany({ where: { teamId } });
   const staffIdByName = new Map<string, string>();
   for (const s of existingStaff) staffIdByName.set(s.name.toLowerCase(), s.id);
 
   let staffCreated = 0;
-  let staffMatched = 0;
-  let nextSortOrder =
-    existingStaff.reduce(
-      (max: number, s: (typeof existingStaff)[number]) =>
-        Math.max(max, s.sortOrder),
-      -1
-    ) + 1;
+  let staffUpdated = 0;
 
-  for (const s of parsed.data.staff) {
+  for (let i = 0; i < parsed.data.staff.length; i++) {
+    const s = parsed.data.staff[i];
     const key = s.name.toLowerCase();
-    if (staffIdByName.has(key)) {
-      staffMatched++;
-      continue;
+    const common = {
+      designation: s.designation,
+      rcNo: s.rcNo ?? null,
+      sortOrder: i,
+      isActive: true,
+      ...(department ? { department } : {}),
+    };
+
+    const existingId = staffIdByName.get(key);
+    if (existingId) {
+      await prisma.staff.update({ where: { id: existingId }, data: common });
+      staffUpdated++;
+    } else {
+      const created = await prisma.staff.create({
+        data: { teamId, name: s.name, ...common },
+      });
+      staffIdByName.set(key, created.id);
+      staffCreated++;
     }
-    const created = await prisma.staff.create({
-      data: {
-        teamId,
-        name: s.name,
-        designation: s.designation,
-        sortOrder: nextSortOrder++,
-      },
-    });
-    staffIdByName.set(key, created.id);
-    staffCreated++;
   }
 
-  // --- Duty codes: match by existing code or name (case-insensitive), else create ---
-  const existingDutyCodes = await prisma.dutyCode.findMany({
-    where: { teamId },
-  });
+  if (staffCreated > 0 && !department) {
+    warnings.push(
+      `${staffCreated} new staff were added without a department, so they will appear under "General" on the rota. Pick a department in the import form next time, or set it on the Staff page.`
+    );
+  }
+
+  // --- Duty codes: match by code or name, else create ---
+  const existingDutyCodes = await prisma.dutyCode.findMany({ where: { teamId } });
   const dutyCodeIdByKey = new Map<string, string>();
-  for (const d of existingDutyCodes as (typeof existingDutyCodes)[number][]) {
+  for (const d of existingDutyCodes) {
     dutyCodeIdByKey.set(d.code.toLowerCase(), d.id);
     dutyCodeIdByKey.set(d.name.toLowerCase(), d.id);
   }
-  const usedCodesLower = new Set(
-    existingDutyCodes.map((d: (typeof existingDutyCodes)[number]) =>
-      d.code.toLowerCase()
-    )
-  );
-
+  const usedCodesLower = new Set(existingDutyCodes.map((d) => d.code.toLowerCase()));
   let dutyCodesCreated = 0;
   let nextCodeSortOrder =
-    existingDutyCodes.reduce(
-      (max: number, d: (typeof existingDutyCodes)[number]) =>
-        Math.max(max, d.sortOrder),
-      -1
-    ) + 1;
+    existingDutyCodes.reduce((max, d) => Math.max(max, d.sortOrder), -1) + 1;
   let colorIndex = 0;
 
   const codeIdByRawText = new Map<string, string>();
-  const distinctRawCodes = Array.from(
-    new Set(parsed.data.assignments.map((a) => a.code))
-  );
+  const distinctRawCodes = Array.from(new Set(parsed.data.assignments.map((a) => a.code)));
 
   for (const raw of distinctRawCodes) {
     const key = raw.toLowerCase();
     let id = dutyCodeIdByKey.get(key);
     if (!id) {
-      let shortCode = raw.slice(0, 8).toUpperCase();
+      const shortCode = raw.slice(0, 8).toUpperCase().trim() || "X";
       let candidate = shortCode;
       let n = 1;
       while (usedCodesLower.has(candidate.toLowerCase())) {
@@ -130,11 +120,7 @@ export async function POST(req: Request) {
           name: raw,
           color: COLOR_PALETTE[colorIndex++ % COLOR_PALETTE.length],
           category: raw,
-          isWorkingDay: !(
-            lower.includes("off") ||
-            lower.includes("leave") ||
-            lower.includes("release")
-          ),
+          isWorkingDay: !(lower.includes("off") || lower.includes("leave") || lower.includes("release")),
           isLeave: lower.includes("leave"),
           sortOrder: nextCodeSortOrder++,
         },
@@ -148,7 +134,7 @@ export async function POST(req: Request) {
     codeIdByRawText.set(raw, id);
   }
 
-  // --- Rota entries: upsert one per (staff, date) ---
+  // --- Rota entries: one per (staff, date) ---
   let entriesWritten = 0;
   for (const a of parsed.data.assignments) {
     const staffId = staffIdByName.get(a.staffName.toLowerCase());
@@ -172,7 +158,7 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     staffCreated,
-    staffMatched,
+    staffUpdated,
     dutyCodesCreated,
     entriesWritten,
     warnings,

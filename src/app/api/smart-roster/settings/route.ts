@@ -45,6 +45,7 @@ export async function GET() {
     totalDutiesMost: config?.totalDutiesMost ?? null,
     offWeeklyFewest: config?.offWeeklyFewest ?? null,
     offWeeklyMost: config?.offWeeklyMost ?? null,
+    noConsecutiveWorkingDays: config?.noConsecutiveWorkingDays ?? false,
     shiftRules: dutyCodes.map((d: (typeof dutyCodes)[number]) => {
       const r = ruleByDutyCode.get(d.id);
       return {
@@ -81,6 +82,7 @@ const saveSchema = z.object({
   totalDutiesMost: z.number().min(0).nullable(),
   offWeeklyFewest: z.number().min(0).nullable(),
   offWeeklyMost: z.number().min(0).nullable(),
+  noConsecutiveWorkingDays: z.boolean(),
   shiftRules: z.array(ruleSchema),
 });
 
@@ -113,6 +115,7 @@ export async function PATCH(req: Request) {
       totalDutiesMost: parsed.data.totalDutiesMost,
       offWeeklyFewest: parsed.data.offWeeklyFewest,
       offWeeklyMost: parsed.data.offWeeklyMost,
+      noConsecutiveWorkingDays: parsed.data.noConsecutiveWorkingDays,
     },
     create: {
       teamId,
@@ -122,6 +125,7 @@ export async function PATCH(req: Request) {
       totalDutiesMost: parsed.data.totalDutiesMost,
       offWeeklyFewest: parsed.data.offWeeklyFewest,
       offWeeklyMost: parsed.data.offWeeklyMost,
+      noConsecutiveWorkingDays: parsed.data.noConsecutiveWorkingDays,
     },
   });
 
