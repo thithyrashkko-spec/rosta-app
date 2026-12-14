@@ -26,6 +26,8 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/users", label: "Users" },
   { href: "/settings", label: "Settings" },
   { href: "/import", label: "Import from Excel" },
+  { href: "/import/records", label: "Import records" },
+  { href: "/records", label: "Records" },
 ];
 
 const linkClass =
