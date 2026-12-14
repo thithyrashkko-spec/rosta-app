@@ -248,3 +248,51 @@ model DutyShiftRule {
 
   @@unique([configId, dutyCodeId])
 }
+
+model Trip {
+  id              String   @id @default(cuid())
+  teamId          String
+  date            DateTime @db.Date
+  shift           String
+  dispatched      String?
+  returned        String?
+  serviceCategory String?
+  emergency       String?
+  tripCategory    String?
+  o2              Boolean  @default(false)
+  vehicle         String?
+  emt1            String?
+  emt2            String?
+  driverName      String?
+  assistantName   String?
+
+  @@index([teamId, date])
+}
+
+model SickLeaveRecord {
+  id          String   @id @default(cuid())
+  teamId      String
+  date        DateTime @db.Date
+  name        String
+  designation String?
+  shift       String?
+  mcNote      String?
+  replacedBy  String?
+  remarks     String?
+
+  @@index([teamId, date])
+}
+
+model DailyShiftNote {
+  id          String   @id @default(cuid())
+  teamId      String
+  date        DateTime @db.Date
+  shift       String
+  teams       Int      @default(0)
+  sickLeave   Int      @default(0)
+  calledIn    Int      @default(0)
+  tripsDone   Int      @default(0)
+  missedTrips Int      @default(0)
+
+  @@unique([teamId, date, shift])
+}
