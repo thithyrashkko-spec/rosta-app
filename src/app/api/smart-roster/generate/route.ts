@@ -179,7 +179,6 @@ export async function POST(req: Request) {
     alreadyOnLeave,
     totalDutiesFewest: config.totalDutiesFewest,
     totalDutiesMost: config.totalDutiesMost,
-    noConsecutiveWorkingDays: config.noConsecutiveWorkingDays,
   });
 
   const staffById = new Map<string, { id: string; name: string }>(
