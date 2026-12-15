@@ -121,8 +121,13 @@ export function parseRosterSheet(
     }
     blankStreak = 0;
 
-    // Section banners and totals rows have no name -- skip them.
-    if (!name) continue;
+    // Only real staff rows have a numeric SNO. Banners, totals, legends and
+    // header repeats have no SNO, so they are skipped here.
+    const snoRaw = String(row[snoCol] ?? "").trim();
+    if (!name || !/^\d+$/.test(snoRaw)) continue;
+    // Exclude header-like designations that appear in summary blocks.
+    const badDesignation = /^(designation|staff|name|total)/i.test(designation);
+    if (badDesignation) continue;
 
     const key = name.toLowerCase();
     if (!staffMap.has(key)) {
