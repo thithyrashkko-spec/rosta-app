@@ -22,6 +22,7 @@ export function RecordsView() {
   }, [month]);
 
   const dates = Array.from(new Set((data?.shiftNotes ?? []).map((n) => n.date))).sort();
+  const todayStr = format(new Date(), "yyyy-MM-dd");
   const noteFor = (date: string, shift: string) =>
     data?.shiftNotes.find((n) => n.date === date && n.shift === shift);
 
@@ -53,8 +54,8 @@ export function RecordsView() {
           </thead>
           <tbody>
             {dates.map((d) => (
-              <tr key={d}>
-                <td className="border border-border px-2 py-1">{d}</td>
+              <tr key={d} className={d < todayStr ? "bg-gray-100 text-gray-500" : ""}>
+                <td className="border border-border px-2 py-1">{d}{d < todayStr ? " · past" : ""}</td>
                 {SHIFTS.map((s) => {
                   const n = noteFor(d, s);
                   return ["teams", "sickLeave", "calledIn", "tripsDone", "missedTrips"].map((k) => (
