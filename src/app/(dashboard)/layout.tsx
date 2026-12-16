@@ -9,6 +9,7 @@ type NavItem = { href: string; label: string; badge?: string };
 const STAFF_NAV: NavItem[] = [
   { href: "/rota", label: "Rota" },
   { href: "/rota/sheet", label: "Rota sheet" },
+  { href: "/leave-calendar", label: "Leave calendar" },
 ];
 
 // Admins see the rota, stats, and all management screens.
@@ -27,6 +28,8 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/settings", label: "Settings" },
   { href: "/import", label: "Import from Excel" },
   { href: "/import/records", label: "Import records" },
+  { href: "/import/leave", label: "Import leave" },
+  { href: "/leave-calendar", label: "Leave calendar" },
   { href: "/records", label: "Records" },
 ];
 

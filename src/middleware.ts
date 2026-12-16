@@ -2,7 +2,7 @@ import { auth } from "@/lib/auth";
 import { NextResponse } from "next/server";
 
 // Pages staff are allowed to open. Everything else sends them back to the rota.
-const STAFF_ALLOWED_PREFIXES = ["/rota", "/login"];
+const STAFF_ALLOWED_PREFIXES = ["/rota", "/leave-calendar", "/login"];
 
 export default auth((req) => {
   const { pathname, origin } = req.nextUrl;

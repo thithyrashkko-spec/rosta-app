@@ -130,6 +130,8 @@ model LeavePeriod {
   startDate  DateTime @db.Date
   endDate    DateTime @db.Date
   note       String?
+  status     String   @default("CONFIRMED")
+  leaveType  String?
   createdAt  DateTime @default(now())
 
   rotaEntries RotaEntry[]
