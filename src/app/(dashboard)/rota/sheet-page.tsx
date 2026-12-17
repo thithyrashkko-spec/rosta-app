@@ -24,7 +24,7 @@ export default async function RotaSheetPage() {
     prisma.staff.findMany({
       where: { teamId, isActive: true, ...staffDepartmentWhere(scope) },
       orderBy: { sortOrder: "asc" },
-      select: { id: true, name: true, designation: true, department: true },
+      select: { id: true, name: true, designation: true, department: true, rcNo: true },
     }),
     prisma.dutyCode.findMany({
       where: { teamId, isActive: true },
