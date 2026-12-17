@@ -149,7 +149,16 @@ export function SheetView({
           </div>
         </div>
 
-        <table className="border-collapse text-[11px]" style={{ minWidth: 820 }}>
+        <table className="border-collapse text-[11px]" style={{ tableLayout: "fixed", width: 1041 }}>
+          <colgroup>
+            <col style={{ width: 36 }} />
+            <col style={{ width: 80 }} />
+            <col style={{ width: 190 }} />
+            <col style={{ width: 70 }} />
+            {days.map((d) => (
+              <col key={`c-${ymd(d)}`} style={{ width: 95 }} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th rowSpan={2} className="border border-black px-1 py-0.5 text-center">SNO</th>
@@ -228,7 +237,7 @@ function SectionRows({
           <tr key={s.id}>
             <td className="border border-black px-1 text-center">{i + 1}</td>
             <td className="border border-black px-1">{s.designation || ""}</td>
-            <td className="border border-black px-1">{s.name}</td>
+            <td className="border border-black px-1 whitespace-nowrap overflow-hidden">{s.name}</td>
             <td className="border border-black px-1 text-center">{s.rcNo || ""}</td>
             {fullPhrase ? (
               <td colSpan={DAYS} className="border border-black px-1 text-center" style={cellStyle(first)}>
